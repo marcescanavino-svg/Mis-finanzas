@@ -4,7 +4,7 @@ import { firebaseConfig } from "./firebase-config.js";
 import { initLock, lockSettingsHTML, bindLockSettings } from "./lock.js";
 
 const FB = "https://www.gstatic.com/firebasejs/10.12.2/";
-const APP_VERSION = "1.3.0";
+const APP_VERSION = "1.4.0";
 
 /* ============ Utilidades ============ */
 const $ = s => document.querySelector(s);
@@ -235,7 +235,7 @@ function pendientes(tarjetaId, M, opts){
     for (const q of cuotasDe(c, futuras ? addM(M, 12) : M)){
       if (paid.has(itemKey(c.id, q.n))) continue;
       if (!futuras && q.due > M) continue;
-      out.push({c, n:q.n, due:q.due, monto:cuotaMonto(c), atrasada:q.due < M, futura:q.due > M, lbl:c.recurrente ? `débito de ${MESES[+q.n.slice(5) - 1]}` : `cuota ${q.n} de ${N}`});
+      out.push({c, n:q.n, due:q.due, monto:cuotaMonto(c), atrasada:q.due < M, futura:q.due > M, lbl:c.recurrente ? `débito de ${MESES[+q.n.slice(5) - 1]}` : N === 1 ? "pago único" : `cuota ${q.n} de ${N}`});
     }
   }
   return out.sort((a, b) => a.due.localeCompare(b.due) || String(a.c.comercio || "").localeCompare(String(b.c.comercio || "")));
@@ -648,16 +648,30 @@ function vTarjeta(){
   const row = c => {
     const n = Math.max(1, Number(c.cuotas) || 1), k = pagadas(c), at = atrasadas(c);
     const q = c.recurrente ? Number(c.total) : Number(c.total) / n;
-    const prog = c.recurrente ? `Todos los meses desde ${ymLabel(c.primerMes)}` : (k >= n ? `Terminada` : now < c.primerMes ? `Primera cuota en ${ymLabel(c.primerMes)}` : `Pagadas ${k} de ${n}`);
+    const prog = c.recurrente ? `Todos los meses desde ${ymLabel(c.primerMes)}` : n === 1 ? (k ? "Pago único · pagado" : `Pago único · se paga en ${ymLabel(c.primerMes)}`) : (k >= n ? `Terminada` : now < c.primerMes ? `Primera cuota en ${ymLabel(c.primerMes)}` : `Pagadas ${k} de ${n}`);
     const done = c.recurrente ? 0 : Math.min(1, k / n);
-    return `<button class="item" data-compra="${esc(c.id)}"><span class="ic">${c.recurrente ? "↻" : n + "c"}</span><span class="txt"><div class="t1">${esc(c.comercio || c.categoria)}</div><div class="t2">${esc(c.categoria || "")} · ${esc(cuentaNom(c.tarjeta))} · ${prog}${at ? ` <span class="pill warn">${at} sin cobrar</span>` : ""}</div>${c.recurrente ? "" : `<div class="prog"><b style="width:${done * 100}%"></b></div>`}</span><span class="amt">${money(q, c.moneda)}<div class="muted small" style="font-weight:400">${c.recurrente ? "por mes" : "por cuota"}</div>${c._p ? `<div class="pend">sin subir</div>` : ""}</span></button>`;
+    return `<button class="item" data-compra="${esc(c.id)}"><span class="ic">${c.recurrente ? "↻" : n === 1 ? "1p" : n + "c"}</span><span class="txt"><div class="t1">${esc(c.comercio || c.categoria)}</div><div class="t2">${esc(c.categoria || "")} · ${esc(cuentaNom(c.tarjeta))} · ${prog}${at ? ` <span class="pill warn">${at} sin cobrar</span>` : ""}</div>${c.recurrente || n === 1 ? "" : `<div class="prog"><b style="width:${done * 100}%"></b></div>`}</span><span class="amt">${money(q, c.moneda)}<div class="muted small" style="font-weight:400">${c.recurrente ? "por mes" : n === 1 ? "total" : "por cuota"}</div>${c._p ? `<div class="pend">sin subir</div>` : ""}</span></button>`;
   };
   const meses = [0, 1, 2, 3, 4, 5].map(k => addM(now, k));
   const porTarjeta = cfg().tarjetas.map(t => ({t, vals:meses.map(ym => pronostico(t.id, ym))}));
-  return `<div class="row between"><h2>Tarjetas de crédito</h2><button class="btn sm" data-act="newCompra">+ Compra con tarjeta</button></div>
+  const cardBox = t => {
+    const pend = pendientes(t.id, now), aPagar = pend.reduce((a, x) => a + toARS(x.monto, x.c.moneda || "ARS", now), 0);
+    const pagosMes = S.movs.filter(m => m.tipo === "pagotc" && tarjetaDePago(m) === t.id && ymOf(m.fecha) === now);
+    const ult = S.movs.filter(m => m.tipo === "pagotc" && tarjetaDePago(m) === t.id).sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""))[0];
+    const atr = pend.filter(x => x.atrasada).length, unicos = pend.filter(x => !x.c.recurrente && Math.max(1, Number(x.c.cuotas) || 1) === 1).length;
+    const detalle = [`${pend.length} cuota${pend.length === 1 ? "" : "s"} y pago${pend.length === 1 ? "" : "s"}`]; if (unicos) detalle.push(`${unicos} pago${unicos === 1 ? "" : "s"} único${unicos === 1 ? "" : "s"}`); if (atr) detalle.push(`${atr} sin cobrar de antes`);
+    return `<div class="card tcbox"><div class="row between"><h2>${esc(t.nombre)}</h2>${pagosMes.length ? `<span class="pill">Pagada este mes</span>` : aPagar ? `<span class="pill warn">A pagar</span>` : ""}</div>
+      <div><div class="muted small">${pagosMes.length ? "Pagaste este mes" : "Pendiente hasta " + MESES[+now.slice(5) - 1]}</div><div class="v" style="font-family:var(--font-display);font-size:24px;font-weight:600">${money(pagosMes.length ? pagosMes.reduce((a, m) => a + (Number(m.monto) || 0), 0) : aPagar)}</div>
+      <div class="muted small">${pagosMes.length ? (aPagar ? "Quedan " + money(aPagar) + " sin pagar" : "No queda nada pendiente") : (pend.length ? detalle.join(" · ") : "Sin cuotas pendientes")}${ult ? ` · Último pago ${ult.fecha.split("-").reverse().slice(0, 2).join("/")}` : ""}</div></div>
+      <div class="row"><button class="btn" type="button" data-pagar="${esc(t.id)}" style="flex:1">${pagosMes.length ? "Cargar otro pago" : "Pagar resumen"}</button><button class="btn ghost" type="button" data-comprar="${esc(t.id)}">+ Compra</button></div></div>`;
+  };
+  return `<div class="row between"><h2>Tarjetas de crédito</h2></div>
+  <div class="tcgrid">${cfg().tarjetas.map(cardBox).join("")}</div>
+  <details class="card"><summary style="cursor:pointer;font-weight:600">Agregar otra tarjeta</summary><div class="row" style="margin-top:10px"><input class="in" id="tj-new" placeholder="Ej.: Mastercard Santander" aria-label="Nombre de la tarjeta" style="flex:1"><button class="btn sm" type="button" id="tj-add">Agregar</button></div></details>
   <div class="card"><h3>Lo que ya tenés comprometido</h3><div class="scroll"><table class="t"><thead><tr><th>Tarjeta</th>${meses.map(m => `<th>${MES3[+m.slice(5) - 1]}</th>`).join("")}</tr></thead><tbody>
   ${porTarjeta.map(p => `<tr><td>${esc(p.t.nombre)}</td>${p.vals.map(v => `<td>${v ? short(v) : "—"}</td>`).join("")}</tr>`).join("")}
-  </tbody></table></div><div class="muted small">Cuando pagues el resumen, cargalo como “Pago de tarjeta” y marcá qué cuotas y débitos vinieron. Si alguno no te lo cobraron, desmarcalo: queda pendiente para el mes siguiente. Lo que pagaste de más aparece como “Intereses y cargos de tarjeta”.</div></div>
+  </tbody></table></div><div class="muted small">Cuando pagues, tocá “Pagar resumen” en la tarjeta: ponés lo que pagaste y marcás las cuotas y pagos que vinieron. Lo que no te cobraron queda pendiente para el mes siguiente.</div></div>
+  <h3 style="margin-top:4px">Compras con tarjeta</h3>
   <div class="card" style="padding:6px 14px"><div class="list">${activas.length ? activas.map(row).join("") : `<div class="empty">No tenés compras en cuotas activas.</div>`}</div></div>
   ${terminadas.length ? `<details class="card"><summary style="cursor:pointer;font-weight:600">Compras terminadas (${terminadas.length})</summary><div class="list">${terminadas.map(row).join("")}</div></details>` : ""}`;
 }
@@ -753,6 +767,9 @@ function bindView(){
   const af = $("#ajForm"); if (af) af.addEventListener("submit", saveAjustes);
   if ($("#lockCard")) fillLock();
   bindCategorias();
+  v.querySelectorAll("[data-pagar]").forEach(b => b.addEventListener("click", () => openMov(null, {tipo:"pagotc", tarjeta:b.dataset.pagar, cuenta:lastCuenta() && !String(lastCuenta()).startsWith("tc:") ? lastCuenta() : "santander", _solo:true})));
+  v.querySelectorAll("[data-comprar]").forEach(b => b.addEventListener("click", () => openCompra(null, {tarjeta:b.dataset.comprar})));
+  if ($("#tj-add")){ const add = () => { const n = normName($("#tj-new").value); if (!n) return toast("Escribí el nombre de la tarjeta"); if (cfg().tarjetas.some(t => sameName(t.nombre, n))) return toast("Esa tarjeta ya existe"); const x = structuredClone(cfg()); x.tarjetas.push({id:uid("tj"), nombre:n}); saveConfig(x); render(); toast("Tarjeta agregada"); }; $("#tj-add").onclick = add; $("#tj-new").onkeydown = e => { if (e.key === "Enter"){ e.preventDefault(); add(); } }; }
   v.querySelectorAll("[data-catgo]").forEach(b => b.addEventListener("click", () => { Object.assign(MF, {modo:"mes", cat:b.dataset.catgo, cuenta:""}); movFilter = "todos"; movSearch = ""; location.hash = "#movimientos"; }));
   bindMovFilters();
   const fi = $("#imp-file"); if (fi) fi.addEventListener("change", async () => { const f = fi.files[0]; if (f) $("#imp-text").value = await f.text(); });
@@ -826,13 +843,13 @@ let F = null;
 const opts = (list, sel) => list.map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(l)}</option>`).join("");
 const cuentaOpts = (sel, extra) => opts(cfg().cuentas.filter(c => c.activa || c.id === sel).map(c => [c.id, c.nombre + (c.moneda === "USD" ? " (USD)" : "")]).concat(extra || []), sel);
 function lastCuenta(){ try { return JSON.parse(localStorage.getItem("mf-last") || "{}").cuenta; } catch(e){ return null; } }
-function openMov(m){
-  F = m ? {...m, _edit:true} : {tipo:"gasto", fecha:hoy(), monto:"", cuenta:lastCuenta() || "mercadopago", categoria:"", nota:"", cuotas:1};
+function openMov(m, preset){
+  F = m ? {...m, _edit:true} : {tipo:"gasto", fecha:hoy(), monto:"", cuenta:lastCuenta() || "mercadopago", categoria:"", nota:"", cuotas:1, ...(preset || {})};
   renderSheet();
 }
 function renderSheet(){
   const t = F.tipo, c = cfg();
-  const tipos = F._edit ? [[t, TIPOS[t].lbl]] : Object.entries(TIPOS).map(([k, v]) => [k, v.lbl]);
+  const tipos = F._edit || F._solo ? [[t, TIPOS[t].lbl]] : Object.entries(TIPOS).map(([k, v]) => [k, v.lbl]);
   const esTC = String(F.cuenta || "").startsWith("tc:");
   let fields = "";
   if (t === "gasto"){
@@ -869,9 +886,9 @@ function renderSheet(){
     fields += `<label class="f" for="fm-cuenta">Cuenta<select class="in" id="fm-cuenta">${cuentaOpts(F.cuenta)}</select></label><div class="muted small">Los viáticos no cuentan en tu ahorro: se ven aparte en el resumen.</div>`;
   }
   $("#modal").innerHTML = `<div class="overlay" id="ov"><form class="sheet" id="movForm" aria-label="Movimiento">
-    <div class="row between"><h2>${F._edit ? "Editar movimiento" : "Nuevo movimiento"}</h2><button type="button" class="iconbtn" id="fm-close" aria-label="Cerrar">✕</button></div>
+    <div class="row between"><h2>${F._edit ? "Editar movimiento" : F._solo && t === "pagotc" ? "Pagar resumen" : "Nuevo movimiento"}</h2><button type="button" class="iconbtn" id="fm-close" aria-label="Cerrar">✕</button></div>
     <div class="chips" id="fm-tipos">${tipos.map(([k, l]) => `<button type="button" class="chip" data-tipo="${k}" aria-pressed="${k === t}">${l}</button>`).join("")}</div>
-    <label class="f" for="fm-monto">Monto ${t === "gasto" && esTC ? "total de la compra" : ""}<input class="in big" id="fm-monto" inputmode="decimal" placeholder="0" value="${F.monto !== "" && F.monto != null ? esc(String(F.monto).replace(".", ",")) : ""}" autocomplete="off"></label>
+    <label class="f" for="fm-monto">${t === "pagotc" ? "Lo que pagaste" : "Monto"} ${t === "gasto" && esTC ? "total de la compra" : ""}<input class="in big" id="fm-monto" inputmode="decimal" placeholder="0" value="${F.monto !== "" && F.monto != null ? esc(String(F.monto).replace(".", ",")) : ""}" autocomplete="off"></label>
     <label class="f" for="fm-fecha">Fecha<input class="in" type="date" id="fm-fecha" value="${esc(F.fecha)}"></label>
     ${fields}
     <label class="f" for="fm-nota">${t === "gasto" && esTC ? "Comercio o detalle" : "Detalle"}<input class="in" id="fm-nota" value="${esc(F.nota || "")}" placeholder="Opcional"></label>
@@ -944,8 +961,8 @@ function newCatChip(){
 function closeSheet(){ $("#modal").innerHTML = ""; F = null; }
 
 /* ============ Formulario de compra con tarjeta ============ */
-function openCompra(c){
-  const C = c ? {...c} : {fecha:hoy(), comercio:"", categoria:"", tarjeta:(cfg().tarjetas[0] || {}).id, moneda:"ARS", total:"", cuotas:1, primerMes:addM(mesActual(), 1), recurrente:false};
+function openCompra(c, preset){
+  const C = c ? {...c} : {fecha:hoy(), comercio:"", categoria:"", tarjeta:(cfg().tarjetas[0] || {}).id, moneda:"ARS", total:"", cuotas:1, primerMes:addM(mesActual(), 1), recurrente:false, ...(preset || {})};
   const draw = () => {
     $("#modal").innerHTML = `<div class="overlay" id="ov"><form class="sheet" id="cpForm">
     <div class="row between"><h2>${c ? "Editar compra" : "Compra con tarjeta"}</h2><button type="button" class="iconbtn" id="cp-close" aria-label="Cerrar">✕</button></div>
